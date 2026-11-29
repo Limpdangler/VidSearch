@@ -560,6 +560,14 @@
   }
   .row-track::-webkit-scrollbar { display: none; }
   body.tv .row-track { scroll-snap-type: none; }
+  .row-loop {
+    flex: none; align-self: stretch; width: 3.6rem; margin-bottom: 1.6rem; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 0.2rem; cursor: pointer; font-family: inherit;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 6px; color: var(--muted);
+  }
+  .row-loop span { font-size: 1.5rem; line-height: 1; }
+  .row-loop small { font-size: 0.7rem; letter-spacing: 0.05em; }
+  body.tv .row-loop { display: none; }     /* TV: ▶ at the end goes round by itself */
   .tile {
     flex: none; width: 7.4rem; background: none; border: none; padding: 0; cursor: pointer;
     color: var(--text); text-align: left; font-family: inherit; scroll-snap-align: start; border-radius: 6px;
@@ -765,6 +773,18 @@
     background: var(--surface); border-left: 1px solid var(--border); padding: 1rem 0.8rem; overflow-y: auto;
   }
   body.tv .tv-panel #continue { max-width: none; margin: 0; }
+  /* The › tab on the panel's edge hides it (the page widens); ‹ at the screen's edge
+     brings it back. The remote's ≡ button does the same. */
+  .tv-panel-btn { display: none; }
+  body.tv .tv-panel-btn {
+    display: flex; align-items: center; justify-content: center; position: fixed; top: 50%; right: 30vw;
+    transform: translate(50%, -50%); z-index: 51; width: 2rem; height: 4.5rem; padding: 0;
+    border-radius: 999px; background: var(--surface2); border: 1px solid var(--border);
+    color: var(--text); font-size: 2.1rem; font-weight: 700; line-height: 1; cursor: pointer; font-family: inherit;
+  }
+  body.tv.panel-off .tv-panel { display: none; }
+  body.tv.panel-off { padding-right: 3.2rem; }
+  body.tv.panel-off .tv-panel-btn { right: 0.5rem; transform: translateY(-50%); }
   body.tv .tv-panel .card-main { flex-wrap: wrap; gap: 0.5rem 0.7rem; padding: 0.5rem; }
   body.tv .tv-panel .result-info { flex: 1 1 55%; }
   body.tv .tv-panel .stream-btn { flex: 1; }
@@ -890,6 +910,7 @@
 
 <!-- TV layout: Continue watching moves into this side panel -->
 <aside id="tvPanel" class="tv-panel"></aside>
+<button id="tvPanelBtn" class="tv-panel-btn" type="button" aria-label="Hide Continue watching">›</button>
 
 <!-- Show page: backdrop, info, episodes, More like this -->
 <div id="details" class="details" role="dialog" aria-label="Details"></div>
@@ -2385,7 +2406,7 @@
   // Fire TV remote (the app passes these on): ≡ = fullscreen on/off.
   // ⏪ ⏩ = previous / next episode for shows (◀ ▶ already do 10 seconds); films have no
   // episodes, so there they still jump 10 seconds.
-  window.vsToggleFullscreen = function () { if (current) toggleFullscreen(); };
+  window.vsToggleFullscreen = function () { if (current) toggleFullscreen(); else tvPanelKey(); };
   window.vsJump = function (secs) {
     secs = Number(secs) || 0;
     if (current && !current.isMovie && secs) { remoteEpisode(secs > 0 ? 1 : -1); return 'ok'; }
@@ -2746,17 +2767,36 @@
       </div>`;
     const track = sec.querySelector('.row-track');
     const prev = sec.querySelector('.row-btn.prev'), next = sec.querySelector('.row-btn.next');
-    // Hide ‹ at the start of the row and › at the end
+    // Hide ‹ at the start of the row; › at the end goes round to the start again
+    const atEnd = () => track.scrollLeft + track.clientWidth >= track.scrollWidth - 4;
     const ends = () => {
       prev.classList.toggle('end', track.scrollLeft < 4);
-      next.classList.toggle('end', track.scrollLeft + track.clientWidth >= track.scrollWidth - 4);
+      next.classList.toggle('end', track.scrollWidth <= track.clientWidth + 4);
+      next.textContent = atEnd() ? '↺' : '›';
     };
     prev.addEventListener('click', () => track.scrollBy({ left: -track.clientWidth * 0.85, behavior: 'smooth' }));
-    next.addEventListener('click', () => track.scrollBy({ left: track.clientWidth * 0.85, behavior: 'smooth' }));
+    next.addEventListener('click', () => {
+      if (atEnd()) track.scrollTo({ left: 0, behavior: 'smooth' });
+      else track.scrollBy({ left: track.clientWidth * 0.85, behavior: 'smooth' });
+    });
     track.addEventListener('scroll', ends, { passive: true });
     sec.addEventListener('mouseenter', ends);
     items.forEach(it => track.appendChild(makeTile(it)));
+    addLoopEnd(track);
     return sec;
+  }
+  // At the end of a row: ↺ back to the start (on a phone, where you swipe along rows)
+  function addLoopEnd(track) {
+    const old = track.querySelector('.row-loop');
+    if (old) old.remove();
+    if (!track.querySelector('.tile')) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'row-loop';
+    b.setAttribute('aria-label', 'Back to the start of this row');
+    b.innerHTML = '<span>↺</span><small>Start</small>';
+    b.addEventListener('click', () => track.scrollTo({ left: 0, behavior: 'smooth' }));
+    track.appendChild(b);
   }
 
   // The rows on the home screen. Each is one small request, saved on the device for 3 hours.
@@ -2888,6 +2928,7 @@
         if (!items.length) { sec.remove(); return; }
         track.innerHTML = '';
         items.forEach(it => track.appendChild(makeTile(it)));
+        addLoopEnd(track);
       }).catch(() => {
         homeFailed = true;           // try again next time you go home
         track.innerHTML = `<div class="row-msg">Couldn't load this row. Check your connection.</div>`;
@@ -3305,6 +3346,7 @@
         const role = isMovie ? c.character : ((c.roles && c.roles[0] && c.roles[0].character) || '');
         track.appendChild(makePersonTile(c, role));
       });
+      addLoopEnd(track);
       body.appendChild(sec);
     }
 
@@ -3582,6 +3624,35 @@
   const tvPanel  = document.getElementById('tvPanel');
   const syncBox  = document.getElementById('syncBox');
   const tvToggle = document.getElementById('tvToggle');
+  const tvPanelBtn = document.getElementById('tvPanelBtn');
+  // Continue watching panel shown or hidden (remembered on this device)
+  function panelShown() { try { return localStorage.getItem('vs_tvpanel') !== 'off'; } catch { return true; } }
+  function setPanel(on) {
+    document.body.classList.toggle('panel-off', !on);
+    tvPanelBtn.textContent = on ? '›' : '‹';
+    tvPanelBtn.setAttribute('aria-label', on ? 'Hide Continue watching' : 'Show Continue watching');
+    try { localStorage.setItem('vs_tvpanel', on ? 'on' : 'off'); } catch {}
+    fitTvPlayer();
+  }
+  tvPanelBtn.addEventListener('click', () => setPanel(document.body.classList.contains('panel-off')));
+  // ≡ on the remote (when nothing's playing): jump into Continue watching (showing it if
+  // it's hidden); press ≡ again there to hide it and go back to where you were
+  let beforePanel = null;
+  function tvPanelKey() {
+    if (!isTvLayout() || whoEl.classList.contains('open') || detailsEl.classList.contains('open')) return;
+    const a = document.activeElement;
+    const inPanel = a && (a === tvPanelBtn || (a.closest && a.closest('#tvPanel')));
+    if (inPanel) {
+      setPanel(false);
+      const back = beforePanel && beforePanel.isConnected && navVisible(beforePanel) ? beforePanel : null;
+      if (back) navFocus(back); else navMove('down');
+      return;
+    }
+    beforePanel = a;
+    setPanel(true);
+    const first = [...tvPanel.querySelectorAll(NAV_SEL)].find(navVisible);
+    navFocus(first || tvPanelBtn);
+  }
   const NAV_SEL  = 'button, input, select, a[href], [data-nav]';
 
   function applyTvLayout() {
@@ -3596,6 +3667,7 @@
     const s = tvSetting();
     tvToggle.textContent = 'TV layout: ' + (s === 'auto' ? `auto (${on ? 'on' : 'off'})` : s);
     if (on) renderContinue();
+    if (on) setPanel(panelShown());
     fitTvPlayer();
   }
   tvToggle.addEventListener('click', () => {
@@ -3665,7 +3737,7 @@
     const acx = a.left + a.width / 2, acy = a.top + a.height / 2;
     const gap = (a1, a2, b1, b2) => Math.max(0, b1 - a2, a1 - b2);
     // ▲ ▼ stay on their own side (main page or the TV side panel); ◀ ▶ cross between them
-    const side = el => !!(el.closest && el.closest('#tvPanel'));
+    const side = el => el === tvPanelBtn || !!(el.closest && el.closest('#tvPanel'));
     const curSide = side(cur);
     // Rows of posters: ◀ ▶ keep to the row you're on (until it ends), and posters
     // scrolled out of sight in other rows don't count
@@ -3710,6 +3782,12 @@
       cands.filter(c => c.along <= nextLine).forEach(c => { if (c.near < bestScore) { bestScore = c.near; best = c.el; } });
     } else {
       cands.forEach(c => { if (c.score < bestScore) { bestScore = c.score; best = c.el; } });
+    }
+    // ◀ ▶ at the end of a row of posters: round to the other end of the same row
+    if (curTrack && horizontal && !rowHasMore) {
+      const row = items.filter(el => trackOf(el) === curTrack && el.classList.contains('tile'));
+      const wrap = dir === 'right' ? row[0] : row[row.length - 1];
+      if (wrap && wrap !== cur) { navFocus(wrap); return true; }
     }
     if (best) { navFocus(best); return true; }
     return false;
