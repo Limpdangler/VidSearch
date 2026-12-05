@@ -1,5 +1,5 @@
 // Vid Search player helper.
-// vs-hook version: 2026112801
+// vs-hook version: 2026120501
 //   (The app uses whichever copy has the highest version: the one built into the app, or
 //   the one on the website. Raise this number every time the file changes.)
 // The app adds this to every page and every box (iframe) inside it, before the
@@ -229,7 +229,7 @@
   // by their wording and removed as soon as they appear, whether they're drawn over the
   // player or sent in a box of their own. Real checks (Cloudflare's "Just a moment…",
   // Google and hCaptcha) are left alone, as players sometimes need to pass those.
-  var BAIT = /not a robot|are you (a )?(robot|human)|prove (that )?you|verify (that )?you('| a)re|verify (you|yourself)\b|human verification|you('| a)re (a )?human|(scan|scanning) (the |this |with |your )?(qr|phone|camera)|qr[ -]?code/i;
+  var BAIT = /not a robot|are you (a )?(robot|human)|prove (that )?you|verify (that )?you('| a)re|verify (you|yourself)\b|human verification|you('| a)re (a )?human|(scan|scanning) ((the|this|with|your|using|a) )*(qr|phone|camera|code)|qr[ -]?code/i;
   var REAL_CHECK_HOST = /(^|\.)(cloudflare\.com|google\.com|gstatic\.com|recaptcha\.net|hcaptcha\.com)$/i;
   var sweepTimer = null;
   // Gambling / "you've won" ad pages (treasure chests, prize wheels). These words can
@@ -246,12 +246,24 @@
     return REAL_CHECK_HOST.test(location.hostname) || /just a moment|attention required/i.test(document.title || '');
   }
   // The outermost "floating" (fixed / absolute) box around the scam text, stopping
-  // before anything that also holds the video (so only the scam goes, never the player)
+  // before anything that also holds the video or the player's own (big) box, so only the
+  // scam goes, never the player. (Small boxes inside the scam itself don't stop it.)
+  function holdsPlayer(n) {
+    if (!n.querySelector) return false;
+    if (n.querySelector('video') || /^video$/i.test(n.tagName)) return true;
+    var W = window.innerWidth, H = window.innerHeight;
+    var boxes = /^i?frame$/i.test(n.tagName) ? [n] : n.querySelectorAll('iframe, frame');
+    for (var i = 0; i < boxes.length; i++) {
+      var r = boxes[i].getBoundingClientRect();
+      if (r.width * r.height >= W * H * 0.4) return true;
+    }
+    return false;
+  }
   function overlayRoot(el) {
     var root = null;
     for (var n = el; n && n !== document.body && n !== document.documentElement;
          n = n.parentElement || (n.parentNode && n.parentNode.host)) {      // (also out of hidden sections)
-      if (n.querySelector && n.querySelector('video, iframe')) break;
+      if (holdsPlayer(n)) break;
       try {
         var pos = getComputedStyle(n).position;
         if (pos === 'fixed' || pos === 'absolute') root = n;
@@ -266,6 +278,13 @@
                (el.id || '') + ' ' + (typeof el.className === 'string' ? el.className :
                (el.className && el.className.baseVal) || '');
     return QR.test(what);
+  }
+  var SCAN_TALK = /scan|phone|camera|robot|human|verif|captcha|prove|continue watching|close in|skip in|wait \d|\b\d{1,2}\s*(s|sec|seconds)\b/i;
+  function squarish(el) {
+    var r = el.getBoundingClientRect();
+    if (r.width < 90 || r.width > 420) return false;
+    var k = r.width / Math.max(1, r.height);
+    return k > 0.85 && k < 1.18;
   }
   // Everywhere text and pictures can hide: the page and any hidden sections inside it
   function allRoots() {
@@ -291,7 +310,13 @@
         for (var i = 0; i < tagged.length; i++) {
           var t = tagged[i];
           var words = (t.getAttribute('alt') || '') + ' ' + (t.getAttribute('title') || '') + ' ' + (t.getAttribute('aria-label') || '');
-          if (BAIT.test(words) || (/^(img|canvas|svg)$/i.test(t.tagName) && qrPicture(t))) marks.push(t);
+          if (BAIT.test(words) || (/^(img|canvas|svg)$/i.test(t.tagName) && qrPicture(t))) { marks.push(t); continue; }
+          // A square picture (a QR code's shape) on a floating box that talks about
+          // scanning, your phone, proving you're human, or counts down to a close button
+          if (/^(img|canvas|svg)$/i.test(t.tagName) && squarish(t)) {
+            var box = overlayRoot(t);
+            if (box && SCAN_TALK.test(box.textContent || '')) marks.push(t);
+          }
         }
       } catch (e) {}
     });

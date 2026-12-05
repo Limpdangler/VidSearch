@@ -4307,6 +4307,10 @@
       ...ICON_COLOURS.map(c => ({ icon: '', color: c })),
       ...ICON_EMOJI.map((e, i) => ({ icon: e, color: ICON_COLOURS[i % ICON_COLOURS.length] }))
     ];
+    // The black cat sits next to the other cat, on a light colour so it shows up
+    // (added this way so everyone else's picture keeps its colour)
+    const cat = choices.findIndex(c => c.icon === '🐱');
+    choices.splice(cat + 1, 0, { icon: '🐈\u200d⬛', color: '#f4a261' });
     iconPicker.innerHTML = '';
     choices.forEach(ch => {
       const b = document.createElement('button');
