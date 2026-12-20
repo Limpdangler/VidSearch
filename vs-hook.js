@@ -1,5 +1,5 @@
 // Vid Search player helper.
-// vs-hook version: 2026120501
+// vs-hook version: 2026122001
 //   (The app uses whichever copy has the highest version: the one built into the app, or
 //   the one on the website. Raise this number every time the file changes.)
 // The app adds this to every page and every box (iframe) inside it, before the
@@ -159,6 +159,35 @@
     } catch (e) { return false; }
   }
 
+  // ── The storeroom: ads hidden, not deleted ──
+  // Deleting an ad can make its script put it straight back, over and over. Instead it's
+  // left exactly where it is, at its normal size, but made fully see-through and
+  // untouchable: its script finds it still there and leaves it alone, and you never see
+  // it or press it by accident.
+  var STORE_CSS = '[data-vs-stored],[data-vs-stored] *{opacity:0!important;pointer-events:none!important;' +
+                  'animation:none!important;transition:none!important}';
+  function storeAway(el) {
+    if (!el || el.nodeType !== 1 || el.hasAttribute('data-vs-stored')) return;
+    try {
+      var root = el.getRootNode ? el.getRootNode() : document;
+      var host = root && root.host ? root : document;
+      var sheetHome = host === document ? (document.head || document.documentElement) : host;
+      if (sheetHome && !(sheetHome.querySelector && sheetHome.querySelector(':scope > style[data-vs-store]'))) {
+        var st = document.createElement('style');
+        st.setAttribute('data-vs-store', '1');
+        st.textContent = STORE_CSS;
+        sheetHome.appendChild(st);
+      }
+    } catch (e) {}
+    el.setAttribute('data-vs-stored', '1');
+    el.setAttribute('aria-hidden', 'true');
+    try {
+      el.style.setProperty('opacity', '0', 'important');
+      el.style.setProperty('pointer-events', 'none', 'important');
+    } catch (e) {}
+  }
+  function stored(el) { return !!(el && el.closest && el.closest('[data-vs-stored]')); }
+
   function killFrame(f) {
     try { f.style.setProperty('display', 'none', 'important'); } catch (e) {}
     try { f.src = 'about:blank'; } catch (e) {}
@@ -202,7 +231,7 @@
       if (bigAtStart) setInterval(function () {
         var list = document.querySelectorAll('iframe, frame');
         for (var q = 0; q < list.length; q++) {
-          if (!bigAtStart.has(list[q]) && isBig(list[q])) killFrame(list[q]);
+          if (!bigAtStart.has(list[q]) && !stored(list[q]) && isBig(list[q])) storeAway(list[q]);
         }
       }, 700);
     } catch (e) {}
@@ -332,14 +361,14 @@
       try {
         var cs = getComputedStyle(c);
         if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
-        if (c.querySelector('video, iframe') || /^(video|iframe)$/i.test(c.tagName)) continue;
+        if (c.querySelector('video, iframe') || /^(video|iframe)$/i.test(c.tagName) || stored(c)) continue;
         if ((c.textContent || '').trim().length > 20) continue;
         // a dimming layer: you can see it (see-through layers that catch taps aren't touched)
         var a = /rgba?\(([^)]+)\)/.exec(cs.backgroundColor || '');
         var alpha = a ? (a[1].split(',')[3] !== undefined ? parseFloat(a[1].split(',')[3]) : 1) : 0;
         if (alpha < 0.15 && (!cs.backdropFilter || cs.backdropFilter === 'none')) continue;
         var r = c.getBoundingClientRect();
-        if (r.width * r.height >= W * H * 0.5) c.remove();
+        if (r.width * r.height >= W * H * 0.5) storeAway(c);
       } catch (e) {}
     }
   }
@@ -351,26 +380,40 @@
       try { window.parent.postMessage({ vsHookAd: 'remove', token: TOKEN }, '*'); } catch (e) {}
       return;
     }
-    var marks = baitMarks();
+    var marks = baitMarks().filter(function (el) { return !stored(el); });
     if (!marks.length) return;
-    var removed = false, pageWide = false;
+    var hidden = false, pageWide = false;
     for (var i = 0; i < marks.length; i++) {
       var el = marks[i];
-      if (!el.isConnected) continue;
-      var root = overlayRoot(el);
+      if (!el.isConnected || stored(el) || el.closest('video')) continue;
+      var root = overlayRoot(el) || blockRoot(el);
       if (root) {
         var parent = root.parentNode;
-        try { root.remove(); removed = true; } catch (e) {}
+        storeAway(root);
+        hidden = true;
         removeBackdrops(parent);
-      } else if (!el.closest('video')) {
+      } else {
         pageWide = true;
       }
     }
-    // The whole box is the scam screen (no video in it): ask the box around it to remove it
-    if (pageWide && !removed && !allVideos(document).length) {
-      try { document.body.innerHTML = ''; } catch (e) {}
-      try { window.parent.postMessage({ vsHookAd: 'remove', token: TOKEN }, '*'); } catch (e) {}
+    // The whole box is nothing but the scam screen (no video, no other boxes in it): ask
+    // the box around it to put it in the storeroom
+    if (pageWide && !hidden && !allVideos(document).length && !document.querySelector('iframe, frame')) {
+      if (window.top !== window) {
+        try { window.parent.postMessage({ vsHookAd: 'store', token: TOKEN }, '*'); } catch (e) {}
+      }
     }
+  }
+  // When the scam isn't floating: the biggest part around it that still doesn't hold the
+  // video or the player's own box
+  function blockRoot(el) {
+    var last = null;
+    for (var n = el; n && n !== document.body && n !== document.documentElement;
+         n = n.parentElement || (n.parentNode && n.parentNode.host)) {
+      if (holdsPlayer(n)) break;
+      last = n;
+    }
+    return last;
   }
   function sweepSoon() { if (!sweepTimer) sweepTimer = setTimeout(sweepBait, 400); }
   try {
@@ -1076,10 +1119,13 @@
       }
       return;
     }
-    if (m && typeof m === 'object' && m.vsHookAd === 'remove' && m.token === TOKEN) {
+    if (m && typeof m === 'object' && (m.vsHookAd === 'remove' || m.vsHookAd === 'store') && m.token === TOKEN) {
       var boxes = document.querySelectorAll('iframe, frame');
       for (var b = 0; b < boxes.length; b++) {
-        if (boxes[b].contentWindow === e.source) { killFrame(boxes[b]); break; }
+        if (boxes[b].contentWindow === e.source) {
+          if (m.vsHookAd === 'store') storeAway(boxes[b]); else killFrame(boxes[b]);
+          break;
+        }
       }
       return;
     }
