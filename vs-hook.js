@@ -1,5 +1,5 @@
 // Vid Search player helper.
-// vs-hook version: 2026122001
+// vs-hook version: 2026122101
 //   (The app uses whichever copy has the highest version: the one built into the app, or
 //   the one on the website. Raise this number every time the file changes.)
 // The app adds this to every page and every box (iframe) inside it, before the
@@ -27,7 +27,7 @@
 
   // In the Vid Search page itself: just announce that the helper is available.
   if (window === window.top) {
-    try { window.VS_HOOK = { token: TOKEN, version: 1 }; } catch (e) {}
+    try { window.VS_HOOK = { token: TOKEN, version: 1, build: 2026122101 }; } catch (e) {}   // build = the "vs-hook version" at the top
     return;
   }
 
@@ -465,6 +465,93 @@
     } catch (e) {}
     return 0;
   }
+
+  // ── Nothing may cover the video ─────────────────────────────
+  // Ads don't always say what they are (a QR code can be one big picture with the words
+  // drawn on it), so this goes by where things are instead: the box that holds the video
+  // is the only box allowed over the player. Each box that holds the video tells the box
+  // around it "the video's in here", all the way up. Then in each box:
+  //   • any other box (a separate little window) lying over the video's box, and
+  //   • any floating panel over the video that's mostly one big picture with few words
+  //     and none of the player's own buttons
+  // go in the storeroom (hidden, left in place, untouchable).
+  var playerBoxes = typeof WeakSet === 'function' ? new WeakSet() : null;
+  function videoHere() {
+    var v = mainVideo();
+    if (!v) return null;
+    var r = v.getBoundingClientRect();
+    return r.width > 50 && r.height > 50 ? v : null;
+  }
+  function tellParentVideoHere() {
+    if (window.top === window) return;
+    try { window.parent.postMessage({ vsHookPlayerHere: true, token: TOKEN }, '*'); } catch (e) {}
+  }
+  function overlapShare(a, b) {          // how much of b is covered by a (0 to 1)
+    var w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    var h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    if (w <= 0 || h <= 0) return 0;
+    return (w * h) / Math.max(1, b.width * b.height);
+  }
+  function playerRect() {
+    var v = videoHere();
+    if (v) return v.getBoundingClientRect();
+    if (!playerBoxes) return null;
+    var boxes = document.querySelectorAll('iframe, frame');
+    for (var i = 0; i < boxes.length; i++) {
+      if (playerBoxes.has(boxes[i]) && !stored(boxes[i])) {
+        var r = boxes[i].getBoundingClientRect();
+        if (r.width > 50 && r.height > 50) return r;
+      }
+    }
+    return null;
+  }
+  function pictureAd(el, pr) {
+    var r = el.getBoundingClientRect();
+    if (overlapShare(r, pr) < 0.2) return false;                     // not really over the video
+    if (stored(el) || el.querySelector('video')) return false;
+    var cs = getComputedStyle(el);
+    if (cs.position !== 'fixed' && cs.position !== 'absolute') return false;
+    if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) < 0.1) return false;
+    if ((el.textContent || '').trim().length > 150) return false;    // menus, lists, subtitles
+    if (el.querySelectorAll('svg').length > 2) return false;         // the player's own buttons
+    var media = el.querySelectorAll('img, canvas, picture, iframe');
+    for (var i = 0; i < media.length; i++) {
+      var m = media[i].getBoundingClientRect();
+      if (m.width * m.height >= r.width * r.height * 0.25 && m.width >= 80 && m.height >= 80) {
+        if (playerBoxes && playerBoxes.has(media[i])) return false;
+        // and it's actually on top
+        var hit = null;
+        try { hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); } catch (e) {}
+        return !!hit && (hit === el || el.contains(hit));
+      }
+    }
+    return false;
+  }
+  function guardPlayer() {
+    if (realCheckPage()) return;
+    if (videoHere()) tellParentVideoHere();
+    var pr = playerRect();
+    if (!pr) return;
+    // Other little windows lying over the video's box
+    var boxes = document.querySelectorAll('iframe, frame');
+    for (var i = 0; i < boxes.length; i++) {
+      var f = boxes[i];
+      if (stored(f) || (playerBoxes && playerBoxes.has(f))) continue;
+      var r = f.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      var cs = getComputedStyle(f);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      if (overlapShare(r, pr) >= 0.15) storeAway(f);
+    }
+    // Floating picture panels over the video (in this box)
+    if (videoHere()) {
+      var floats = document.querySelectorAll('body div, body section, body aside, body a, body span');
+      for (var k = 0; k < floats.length && k < 3000; k++) {
+        try { if (pictureAd(floats[k], pr)) storeAway(floats[k]); } catch (e) {}
+      }
+    }
+  }
+  setInterval(guardPlayer, 1000);
 
   // ── Report to Vid Search ────────────────────────────────────
   var lastSent = 0;
@@ -1106,6 +1193,22 @@
 
   window.addEventListener('message', function (e) {
     var m = e.data;
+    if (m && typeof m === 'object' && m.vsHookPlayerHere && m.token === TOKEN) {
+      var fs2 = document.querySelectorAll('iframe, frame');
+      for (var p2 = 0; p2 < fs2.length; p2++) {
+        if (fs2[p2].contentWindow === e.source) {
+          if (playerBoxes) playerBoxes.add(fs2[p2]);
+          if (stored(fs2[p2])) {           // never keep the player itself hidden
+            fs2[p2].removeAttribute('data-vs-stored');
+            fs2[p2].style.removeProperty('opacity');
+            fs2[p2].style.removeProperty('pointer-events');
+          }
+          tellParentVideoHere();
+          break;
+        }
+      }
+      return;
+    }
     if (m && typeof m === 'object' && m.vsHook === 'tapUp' && m.token === TOKEN) {
       var fr = document.querySelectorAll('iframe, frame');
       for (var q = 0; q < fr.length; q++) {

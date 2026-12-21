@@ -637,6 +637,7 @@
   .d-seasons { display: flex; gap: 0.4rem; flex-wrap: wrap; }
   .d-season.on { border-color: var(--accent); color: var(--accent); }
   .d-eps { display: flex; flex-direction: column; gap: 0.5rem; }
+  .helper-note { text-align: center; color: var(--muted); font-size: 0.7rem; opacity: 0.6; margin: 2rem 0 0.5rem; }
   .ep.ep-now { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
   .ep-now-tag { color: var(--accent); font-weight: 700; }
   .ep {
@@ -896,6 +897,7 @@
 
 <!-- Home screen rows: My List, Trending, Popular shows, Top rated films -->
 <div id="home" class="home"></div>
+<p id="helperNote" class="helper-note"></p>
 
 <!-- Profile: who's watching, and syncing their history between devices -->
 <div class="sync-box" id="syncBox">
@@ -2436,6 +2438,11 @@
 
   prevBtn.addEventListener('click', () => step(-1));
   nextBtn.addEventListener('click', () => step(1));
+  // In the app: which version of the player helper is running (small print at the bottom)
+  try {
+    if (window.VS_HOOK && window.VS_HOOK.build)
+      document.getElementById('helperNote').textContent = 'Player helper ' + window.VS_HOOK.build;
+  } catch {}
   // ☰ = the show's page with all its episodes (opens on the season you're watching).
   // The video pauses while you look (where the player allows it) and carries on if you
   // close the page without picking anything; picking an episode plays it.
