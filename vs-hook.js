@@ -1,5 +1,5 @@
 // Vid Search player helper.
-// vs-hook version: 2026122101
+// vs-hook version: 2026122301
 //   (The app uses whichever copy has the highest version: the one built into the app, or
 //   the one on the website. Raise this number every time the file changes.)
 // The app adds this to every page and every box (iframe) inside it, before the
@@ -27,9 +27,79 @@
 
   // In the Vid Search page itself: just announce that the helper is available.
   if (window === window.top) {
-    try { window.VS_HOOK = { token: TOKEN, version: 1, build: 2026122101 }; } catch (e) {}   // build = the "vs-hook version" at the top
+    try { window.VS_HOOK = { token: TOKEN, version: 1, build: 2026122301 }; } catch (e) {}   // build = the "vs-hook version" at the top
     return;
   }
+
+  // ── Subtitles start off ─────────────────────────────────────
+  // Every video starts with subtitles off, whatever the player remembers from last time:
+  // its subtitle tracks are switched off and the boxes players draw subtitles in are
+  // hidden. As soon as you open the player's subtitles / CC button (a tap on the phone,
+  // or OK on it with the remote), the player is left to do as you choose for that video.
+  var subsHeld = true;
+  var SUBS_PLAIN = '.jw-captions,.jw-text-track-container,.vjs-text-track-display,.plyr__captions,' +
+    '.art-subtitle,.shaka-text-container,.mejs__captions-layer,.dplayer-subtitle,.fluid_subtitles_container,' +
+    'media-captions,[data-media-captions],.vds-captions,.vjs-text-track-cue';
+  var SUBS_CSS = SUBS_PLAIN + '{visibility:hidden!important}' +
+    // (separate rules: an older Android that doesn't understand one still uses the others)
+    '[class*="subtitle" i]:not(button):not([role="button"]):not(:has(button,[role="button"],svg,input,select)){visibility:hidden!important}' +
+    '[class*="caption" i]:not(button):not([role="button"]):not(:has(button,[role="button"],svg,input,select)){visibility:hidden!important}' +
+    'video::cue{visibility:hidden!important}';
+  function holdSubsStyle() {
+    if (!subsHeld) return;
+    var st = document.getElementById('vs-hook-subs');
+    if (!st) { st = document.createElement('style'); st.id = 'vs-hook-subs'; st.textContent = SUBS_CSS; }
+    var home = document.head || document.documentElement;
+    if (home && !st.isConnected) home.appendChild(st);
+  }
+  var subsFlips = 0, subsFlipsAt = 0;
+  function subsOff() {
+    if (!subsHeld) return;
+    holdSubsStyle();
+    // (if a player keeps switching them back on straight away, stop arguing with it:
+    //  the hidden subtitle boxes still keep them off screen)
+    var now = Date.now();
+    if (now - subsFlipsAt > 5000) { subsFlips = 0; subsFlipsAt = now; }
+    if (subsFlips > 30) return;
+    var vids = allVideos(document);
+    for (var i = 0; i < vids.length; i++) {
+      var tt = vids[i].textTracks;
+      if (!tt) continue;
+      for (var j = 0; j < tt.length; j++) {
+        if ((tt[j].kind === 'subtitles' || tt[j].kind === 'captions') && tt[j].mode !== 'disabled') {
+          try { tt[j].mode = 'disabled'; subsFlips++; } catch (e) {}
+        }
+      }
+      if (!vids[i].__vsSubsWatch && tt && tt.addEventListener) {
+        vids[i].__vsSubsWatch = true;
+        tt.addEventListener('addtrack', function () { setTimeout(subsOff, 0); });
+        tt.addEventListener('change', function () { setTimeout(subsOff, 0); });
+      }
+    }
+  }
+  function isSubsButton(el) {
+    // the thing you pressed and the button it's part of (not the whole control bar)
+    for (var n = el, d = 0; n && n.nodeType === 1 && d < 3; n = n.parentElement, d++) {
+      var r = n.getBoundingClientRect();
+      if (d > 0 && (r.width > 120 || r.height > 120)) break;
+      var words = ((n.getAttribute('aria-label') || '') + ' ' + (n.getAttribute('title') || '') + ' ' +
+                   (typeof n.className === 'string' ? n.className : '') + ' ' + (n.id || '') + ' ' +
+                   (d === 0 && (n.textContent || '').length < 25 ? n.textContent : '')).toLowerCase();
+      if (/caption|subtitle|\bcc\b|\bsubs?\b/.test(words)) return true;
+    }
+    return false;
+  }
+  function letSubsBe() {
+    if (!subsHeld) return;
+    subsHeld = false;
+    var st = document.getElementById('vs-hook-subs');
+    if (st) st.remove();
+  }
+  holdSubsStyle();
+  setInterval(subsOff, 1000);
+  window.addEventListener('pointerdown', function (e) {
+    if (subsHeld && e.isTrusted && isSubsButton(e.target)) letSubsBe();
+  }, true);
 
   // ── Fullscreen: use Vid Search's instead of the player's ────
   // The player's own fullscreen only enlarges the video, which hides Vid Search's
@@ -1035,6 +1105,7 @@
   }
   function menuPress() {
     if (!menuCur || !menuCur.isConnected) { menuStep('down'); return; }
+    if (isSubsButton(menuCur)) letSubsBe();     // you're choosing subtitles yourself
     if (menuCur === menuBar) return;      // OK on the progress bar: nothing (◀ ▶ move along it)
     var before = pressables(), pressed = menuCur, pr = pressed.getBoundingClientRect();
     menuShown = showingNow();
