@@ -1,5 +1,5 @@
 // Vid Search player helper.
-// vs-hook version: 2026122301
+// vs-hook version: 2026122401
 //   (The app uses whichever copy has the highest version: the one built into the app, or
 //   the one on the website. Raise this number every time the file changes.)
 // The app adds this to every page and every box (iframe) inside it, before the
@@ -27,7 +27,7 @@
 
   // In the Vid Search page itself: just announce that the helper is available.
   if (window === window.top) {
-    try { window.VS_HOOK = { token: TOKEN, version: 1, build: 2026122301 }; } catch (e) {}   // build = the "vs-hook version" at the top
+    try { window.VS_HOOK = { token: TOKEN, version: 1, build: 2026122401 }; } catch (e) {}   // build = the "vs-hook version" at the top
     return;
   }
 
@@ -92,9 +92,80 @@
   function letSubsBe() {
     if (!subsHeld) return;
     subsHeld = false;
+    try {
+      var tracks = document.querySelectorAll('track');
+      for (var i = 0; i < tracks.length; i++) if (tracks[i].__vsSrc) tracks[i].setAttribute('src', tracks[i].__vsSrc);
+    } catch (e) {}
     var st = document.getElementById('vs-hook-subs');
     if (st) st.remove();
   }
+  // 1. Forget what the player remembers. Players save "subtitles on, English" in their own
+  //    storage and switch them back on every time. This runs before the player does, so it
+  //    wipes that memory first and the player starts with its own default (normally off).
+  var SUBS_MEMORY = /subtit|caption|textTrack|\bcc\b|(^|[^a-z])subs?([^a-z]|$)|sub_?lang|pljssub|cue/i;
+  [function () { return window.localStorage; }, function () { return window.sessionStorage; }].forEach(function (get) {
+    try {
+      var store = get();
+      for (var i = store.length - 1; i >= 0; i--) {
+        var k = store.key(i);
+        if (k && SUBS_MEMORY.test(k)) store.removeItem(k);
+      }
+    } catch (e) {}
+  });
+  try {
+    document.cookie.split(';').forEach(function (c) {
+      var name = c.split('=')[0].trim();
+      if (name && SUBS_MEMORY.test(name)) document.cookie = name + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+    });
+  } catch (e) {}
+
+  // 2. Don't let subtitle files load (until you ask for subtitles). A player can't show
+  //    subtitles it never received, however it draws them. The player is handed an empty
+  //    subtitle file instead, so it doesn't keep retrying or show an error.
+  var SUBS_FILE = /\.(vtt|webvtt|srt|ass|ssa)(\?|#|$)|\/(subtitles?|subs|captions?)\/|[?&](format|type)=(vtt|srt)/i;
+  var EMPTY_SUBS = 'WEBVTT\n\n';
+  function subsFile(url) {
+    try { return SUBS_FILE.test(String(url && url.url || url)); } catch (e) { return false; }
+  }
+  try {
+    var realFetch = window.fetch;
+    if (realFetch) {
+      window.fetch = function (input) {
+        if (subsHeld && subsFile(input)) {
+          return Promise.resolve(new Response(EMPTY_SUBS, { status: 200, headers: { 'Content-Type': 'text/vtt' } }));
+        }
+        return realFetch.apply(this, arguments);
+      };
+      try { window.fetch.toString = function () { return realFetch.toString(); }; } catch (e) {}
+    }
+    var XO = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      if (subsHeld && subsFile(url)) {
+        // ask for an empty subtitle file instead (a tiny one made right here)
+        arguments[1] = 'data:text/vtt;charset=utf-8,' + encodeURIComponent(EMPTY_SUBS);
+      }
+      return XO.apply(this, arguments);
+    };
+  } catch (e) {}
+  // 3. Subtitle tracks written into the page: not switched on by default
+  function untrack(root) {
+    try {
+      var tracks = (root.querySelectorAll ? root : document).querySelectorAll('track');
+      for (var i = 0; i < tracks.length; i++) {
+        var t = tracks[i];
+        if (t.hasAttribute('default')) t.removeAttribute('default');
+        if (subsFile(t.getAttribute('src') || '') && !t.__vsSrc) {
+          t.__vsSrc = t.getAttribute('src');
+          t.setAttribute('src', 'data:text/vtt;charset=utf-8,' + encodeURIComponent(EMPTY_SUBS));
+        }
+      }
+    } catch (e) {}
+  }
+  try {
+    new MutationObserver(function () { if (subsHeld) untrack(document); })
+      .observe(document, { childList: true, subtree: true });
+  } catch (e) {}
+
   holdSubsStyle();
   setInterval(subsOff, 1000);
   window.addEventListener('pointerdown', function (e) {
